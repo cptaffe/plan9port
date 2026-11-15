@@ -21,6 +21,6 @@ fsopenfd(CFsys *fs, char *name, int mode)
 	}
 	_fsputfid(fid);
 	if(mode&OCEXEC && rx.unixfd>=0)
-		fcntl(rx.unixfd, F_SETFL, FD_CLOEXEC);
+		fcntl(rx.unixfd, F_SETFD, FD_CLOEXEC);
 	return rx.unixfd;
 }

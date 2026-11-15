@@ -293,7 +293,7 @@ remoteside(void *v)
 		fatal("dial %s: %r", addr);
 	if(debug)
 		fprint(dfd, "remoteside dial %s succeeded\n", addr);
-	fcntl(srvfd, F_SETFL, FD_CLOEXEC);
+	fcntl(srvfd, F_SETFD, FD_CLOEXEC);
 
 	/* threads to shuffle messages each way */
 	srv_to_net[0] = srvfd;
