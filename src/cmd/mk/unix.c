@@ -335,7 +335,7 @@ rcopy(char **to, Resub *match, int n)
 	}
 }
 
-unsigned long
+vlong
 mkmtime(char *name)
 {
 	struct stat st;
@@ -343,5 +343,11 @@ mkmtime(char *name)
 	if(stat(name, &st) < 0)
 		return 0;
 
-	return st.st_mtime;
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+	return st.st_mtimespec.tv_sec*1000000000LL + st.st_mtimespec.tv_nsec;
+#elif defined(__linux__) || defined(__sun__)
+	return st.st_mtim.tv_sec*1000000000LL + st.st_mtim.tv_nsec;
+#else
+	return st.st_mtime*1000000000LL;
+#endif
 }
