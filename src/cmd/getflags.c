@@ -4,7 +4,7 @@
 void
 usage(void)
 {
-	fprint(2, "status=usage\n");
+	print("status=usage\n");
 	exits(0);
 }
 
