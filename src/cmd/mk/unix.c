@@ -56,7 +56,6 @@ exportenv(Envy *e, Shell *sh)
 	int w, n;
 	char **p;
 	Envy *e1;
-	static char buf[16384];
 
 	n = 0;
 	for(e1 = e; e1->name; e1++)
@@ -67,10 +66,9 @@ exportenv(Envy *e, Shell *sh)
 		if(sh == &rcshell && (e->values == 0 || e->values->s == 0 || e->values->s[0] == 0))
 			continue; /* do not write empty string for empty list */
 		if(e->values)
-			snprint(buf, sizeof buf, "%s=%s", e->name,  wtos(e->values, sh->iws));
+			p[w++] = smprint("%s=%s", e->name, wtos(e->values, sh->iws));
 		else
-			snprint(buf, sizeof buf, "%s=", e->name);
-		p[w++] = strdup(buf);
+			p[w++] = smprint("%s=", e->name);
 	}
 	p[w] = 0;
 	environ = p;
