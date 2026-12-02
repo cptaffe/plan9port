@@ -52,8 +52,8 @@ typedef struct Rangeset Rangeset;
 typedef struct Reffont Reffont;
 typedef struct Row Row;
 typedef struct Runestr Runestr;
-typedef struct WinStyleEntry WinStyleEntry;
-typedef struct WinStyleRun WinStyleRun;
+typedef struct Style Style;
+typedef struct Span Span;
 typedef struct Text Text;
 typedef struct Timer Timer;
 typedef struct Window Window;
@@ -255,32 +255,23 @@ struct WinEditLog {
   int     closed;     /* window closing: wake readers with EOF */
 };
 
-/*
- * WinStyleEntry — one entry in a per-window style palette.
- * Index 0 is always "base" and seeds the frame's default colours.
- */
-struct WinStyleEntry
+/* a window's palette entry; the first is "base" */
+struct Style
 {
-	char  *name;       /* owned; "base" for index 0 */
-	ulong  fg, bg;     /* RGBA (0xRRGGBBFF), or Nocolor if unset */
+	char	*name;
+	ulong	fg;	/* RGBA, or Nocolor */
+	ulong	bg;
 };
 
-/*
- * Nocolor marks an unset fg or bg.  parsecolor always sets the alpha
- * byte, so no parsed colour is 0, and a zeroed entry has neither set.
- */
+/* parsed colors are opaque, so never 0 */
 enum { Nocolor = 0 };
 
-/*
- * WinStyleRun — one contiguous styled span in the body.
- * Runs are file-absolute (not frame-relative), sorted by start,
- * non-overlapping; gaps implicitly use palette index 0 (base).
- */
-struct WinStyleRun
+/* a span of the body in one style; a window's are sorted and disjoint */
+struct Span
 {
-	ulong start;       /* file-absolute rune offset */
-	ulong len;         /* rune count */
-	int   paletteidx;  /* index into Window.wpalette */
+	ulong	start;
+	ulong	len;
+	int		pal;	/* entry in Window.pal */
 };
 
 struct Window {
@@ -333,15 +324,10 @@ struct Window {
   int taglines;
   Rectangle tagtop;
   QLock editoutlk;
-  /*
-   * Per-window body styling: a named palette and a list of style runs.
-   * wpalette[0] is always "base" and seeds the frame's default colours.
-   * wruns are file-absolute, sorted, non-overlapping; gaps use base (idx 0).
-   */
-  WinStyleEntry *wpalette;
-  int            nwpalette;
-  WinStyleRun   *wruns;
-  int            nwruns;
+  Style *pal;
+  int npal;
+  Span *span;
+  int nspan;
 
   WinEditLog editlog; /* per-window body edit notification log */
 };
@@ -624,7 +610,6 @@ char *fontnames[2];
 Image *tagcols[NCOL];
 Image *textcols[NCOL];
 
-/* no global style table: each window carries its own palette (WinStyleEntry) */
 
 extern char wdir[]; /* must use extern because no dimension given */
 int editing;

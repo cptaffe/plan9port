@@ -18,10 +18,10 @@ frinit(Frame *f, Rectangle r, Font *ft, Image *b, Image *cols[NCOL])
 	f->p1 = 0;
 	f->box = 0;
 	f->lastlinefull = 0;
-	f->nstylecols = 0;
-	f->stylecols = nil;
-	f->nstyles = 0;
-	f->styles = nil;
+	f->npal = 0;
+	f->pal = nil;
+	f->nspan = 0;
+	f->span = nil;
 	if(cols != 0)
 		memmove(f->cols, cols, sizeof f->cols);
 	frsetrects(f, r, b);
@@ -79,17 +79,12 @@ frclear(Frame *f, int freeall)
 		_frdelbox(f, 0, f->nbox-1);
 	if(f->box)
 		free(f->box);
-	/* Style arrays are always freed here.  In Acme, callers that need to
-	 * protect against concurrent style RLE updates (frstyleinsert/
-	 * frstyledelete) must pre-clear f->styles and f->stylecols (setting
-	 * them to nil under their own lock) before calling frclear; the
-	 * free(nil) calls below are then no-ops. */
-	free(f->stylecols);
-	f->stylecols  = nil;
-	f->nstylecols = 0;
-	free(f->styles);
-	f->styles     = nil;
-	f->nstyles    = 0;
+	free(f->pal);
+	f->pal = nil;
+	f->npal = 0;
+	free(f->span);
+	f->span = nil;
+	f->nspan = 0;
 	if(freeall){
 		freeimage(f->tick);
 		freeimage(f->tickback);
@@ -99,5 +94,3 @@ frclear(Frame *f, int freeall)
 	f->box = 0;
 	f->ticked = 0;
 }
-
-/* frsetstyles, frstylesync, frstyleinsert, frstyledelete are in frstyle.c */

@@ -113,7 +113,6 @@ Range range(int, int);
 
 int	ismtpt(char*);
 
-/* style management — per-window named palette (feature2) */
 void	winclearstyle(Window*);
 void	winframesync(Window*);
 void	winparsestyle(Window*, char*, int, int, Range);

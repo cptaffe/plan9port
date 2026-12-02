@@ -16,197 +16,134 @@ nbytes(char *s0, int nr)
 	return s-s0;
 }
 
-/*
- * stylecols_for — return the NCOL colour set for style index idx.
- * Falls back to f->cols for out-of-range indices (including 0 = default).
- */
 static Image**
-stylecols_for(Frame *f, int idx)
+palcols(Frame *f, int p)
 {
-	if(f->stylecols == nil || idx < 0 || idx >= f->nstylecols)
+	if(f->pal == nil || p < 0 || p >= f->npal)
 		return f->cols;
-	return f->stylecols + idx * NCOL;
+	return f->pal + p*NCOL;
+}
+
+static Image**
+spancols(Frame *f, int si)
+{
+	return palcols(f, si < f->nspan ? f->span[si].pal : 0);
 }
 
 /*
- * drawrange_impl — draw characters [p0, p1) in a single O(boxes+segments)
- * pass, advancing a box cursor and a style-segment cursor in lockstep.
- *
- * forcesel=0: selection state is computed from f->p0/f->p1 per character.
- * forcesel=1: the entire range is drawn with selection state issel_forced
- *             (used by frdrawsel to apply a uniform highlight/unhighlight).
+ * drawrange draws [p0, p1), stepping through the boxes and spans together.
+ * With force set, it draws the range selected if sel is, whatever f->p0 and f->p1.
+ * The space right of a newline is empty, so it is drawn in the base colors.
  */
 static Point
-drawrange_impl(Frame *f, Point pt, ulong p0, ulong p1, int forcesel, int issel_forced)
+drawrange(Frame *f, Point pt, ulong p0, ulong p1, int force, int sel)
 {
-	Frbox  *b;
-	int     bi;       /* index into f->box */
-	ulong   bp;       /* char position of f->box[bi] start */
-	int     si;       /* index into f->styles */
-	ulong   sp;       /* char position of f->styles[si] start */
-	ulong   seg_end;  /* char position of f->styles[si] end */
-	int     sidx;     /* current style index */
-	Image **sc;       /* current colour set */
-	Image  *back, *text;
-	ulong   p;        /* current drawing position */
-	ulong   next;     /* end of current atomic sub-span */
-	int     nr;       /* rune count of current box */
-	int     sub_nr;   /* rune count of current sub-span */
-	int     w, x;
-	char   *ptr;
-	Point   qt;
-	int     trimmed;
-	int     issel;
+	Frbox *b;
+	Image **cols, **c, *back, *text;
+	ulong p, q, b0, b1, s0, s1, sq;
+	int bi, si, n, w, x, trimmed, issel;
+	char *ptr;
+	Point qt;
 
 	if(p0 >= p1 || f->b == nil)
 		return pt;
-
-	/* Locate the starting box: skip boxes entirely before p0. */
-	bp = 0;
+	b0 = 0;
 	for(bi = 0; bi < f->nbox; bi++){
-		nr = (f->box[bi].nrune < 0) ? 1 : f->box[bi].nrune;
-		if(bp + (ulong)nr > p0)
+		if(b0+NRUNE(&f->box[bi]) > p0)
 			break;
-		bp += nr;
+		b0 += NRUNE(&f->box[bi]);
 	}
 	if(bi == f->nbox)
 		return pt;
-
-	/*
-	 * Locate the starting style segment: skip segments entirely before p0.
-	 * When there are no styles, sc stays f->cols and seg_end is computed
-	 * as p1 each iteration (the whole range is one implicit segment).
-	 */
-	si   = 0;
-	sp   = 0;
-	sidx = 0;
-	if(f->nstyles > 0 && f->styles != nil){
-		for(; si < f->nstyles; si++){
-			ulong slen = f->styles[si*2+1];
-			if(sp + slen > p0)
-				break;
-			sp += slen;
-		}
-		sidx = (si < f->nstyles) ? (int)f->styles[si*2] : 0;
+	s0 = 0;
+	for(si = 0; si < f->nspan; si++){
+		if(s0+f->span[si].nrune > p0)
+			break;
+		s0 += f->span[si].nrune;
 	}
-	sc = stylecols_for(f, sidx);
+	cols = spancols(f, si);
 
-	p       = p0;
+	p = p0;
 	trimmed = 0;
+	issel = 0;
 	while(p < p1 && bi < f->nbox){
-		b  = &f->box[bi];
-		nr = (b->nrune < 0) ? 1 : b->nrune;
-
-		/* End of current box and current style segment. */
-		ulong box_end = bp + (ulong)nr;
-		seg_end = (f->nstyles > 0 && f->styles != nil && si < f->nstyles)
-		        ? sp + f->styles[si*2+1] : p1;
-
-		/* Next selection boundary (only relevant when forcesel is off). */
-		ulong sel_next = p1;
-		if(!forcesel){
-			if(f->p0 > p && f->p0 < sel_next) sel_next = f->p0;
-			if(f->p1 > p && f->p1 < sel_next) sel_next = f->p1;
+		b = &f->box[bi];
+		b1 = b0 + NRUNE(b);
+		s1 = si < f->nspan ? s0+f->span[si].nrune : p1;
+		sq = p1;
+		if(!force){
+			if(f->p0 > p && f->p0 < sq)
+				sq = f->p0;
+			if(f->p1 > p && f->p1 < sq)
+				sq = f->p1;
 		}
+		q = b1;
+		if(s1 < q)
+			q = s1;
+		if(sq < q)
+			q = sq;
+		if(p1 < q)
+			q = p1;
 
-		/* Atomic sub-span: advance to the first of these boundaries. */
-		next = box_end;
-		if(seg_end  < next) next = seg_end;
-		if(sel_next < next) next = sel_next;
-		if(p1       < next) next = p1;
-
-		/*
-		 * Colours for this sub-span.
-		 * Newline boxes paint the empty space to the right margin — that
-		 * space contains no content so it always uses base colours.
-		 */
-		Image **sc_eff = (b->nrune < 0) ? f->cols : sc;
-		issel = forcesel ? issel_forced : (p >= f->p0 && p < f->p1);
-		if(issel){ back = sc_eff[HIGH]; text = sc_eff[HTEXT]; }
-		else      { back = sc_eff[BACK]; text = sc_eff[TEXT];  }
-
-		/*
-		 * Line-wrap fill: call _frcklinewrap only at the start of a box.
-		 * Mid-box style/selection boundaries never cause wrapping because
-		 * boxes are pre-split by bxscan to fit on a single line.
-		 *
-		 * The space to the right of a newline is empty — it contains no
-		 * content characters, so it must use the base window colours
-		 * regardless of what style the current span carries.
-		 */
-		if(p == bp){
+		c = b->nrune < 0 ? f->cols : cols;
+		issel = force ? sel : p >= f->p0 && p < f->p1;
+		if(issel){
+			back = c[HIGH];
+			text = c[HTEXT];
+		}else{
+			back = c[BACK];
+			text = c[TEXT];
+		}
+		if(p == b0){
 			qt = pt;
 			_frcklinewrap(f, &pt, b);
 			if(pt.y > qt.y)
 				draw(f->b, Rect(qt.x, qt.y, f->r.max.x, pt.y),
-				     issel ? f->cols[HIGH] : f->cols[BACK], nil, qt);
+					issel ? f->cols[HIGH] : f->cols[BACK], nil, qt);
 		}
-
-		/* Draw sub-span [p, next) of box bi. */
 		ptr = (char*)b->ptr;
-		if(p > bp)
-			ptr += nbytes(ptr, (int)(p - bp));
-		sub_nr  = (int)(next - p);
-		trimmed = (next < box_end);
-
-		if(b->nrune < 0 || sub_nr == b->nrune) w = b->wid;
-		else                                    w = stringnwidth(f->font, ptr, sub_nr);
+		if(p > b0)
+			ptr += nbytes(ptr, p-b0);
+		n = q - p;
+		trimmed = q < b1;
+		if(b->nrune < 0 || n == b->nrune)
+			w = b->wid;
+		else
+			w = stringnwidth(f->font, ptr, n);
 		x = pt.x + w;
-		if(x > f->r.max.x) x = f->r.max.x;
-
-		draw(f->b, Rect(pt.x, pt.y, x, pt.y + f->font->height), back, nil, pt);
+		if(x > f->r.max.x)
+			x = f->r.max.x;
+		draw(f->b, Rect(pt.x, pt.y, x, pt.y+f->font->height), back, nil, pt);
 		if(b->nrune >= 0)
-			stringnbg(f->b, pt, text, ZP, f->font, ptr, sub_nr, back, ZP);
+			stringnbg(f->b, pt, text, ZP, f->font, ptr, n, back, ZP);
 		pt.x += w;
-		p = next;
-
-		/* Advance box cursor when the box is fully consumed. */
-		if(p == box_end){
+		p = q;
+		if(p == b1){
 			bi++;
-			bp = box_end;
+			b0 = b1;
 		}
-
-		/* Advance style cursor when the segment is fully consumed. */
-		if(f->nstyles > 0 && f->styles != nil && p >= seg_end && si < f->nstyles){
-			sp = seg_end;
+		if(si < f->nspan && p >= s1){
+			s0 = s1;
 			si++;
-			sidx = (si < f->nstyles) ? (int)f->styles[si*2] : 0;
-			sc   = stylecols_for(f, sidx);
+			cols = spancols(f, si);
 		}
 	}
-
-	/*
-	 * Trailing fill: if the last box drawn was a complete text box and the
-	 * NEXT box starts on a new line, fill the gap to the right margin.
-	 * Same rule as the line-wrap fill above: empty space uses base colours.
-	 */
 	if(!trimmed && p > p0 && bi > 0 && bi < f->nbox && f->box[bi-1].nrune > 0){
 		qt = pt;
 		_frcklinewrap(f, &pt, &f->box[bi]);
 		if(pt.y > qt.y)
 			draw(f->b, Rect(qt.x, qt.y, f->r.max.x, pt.y),
-			     issel ? f->cols[HIGH] : f->cols[BACK], nil, qt);
+				issel ? f->cols[HIGH] : f->cols[BACK], nil, qt);
 	}
-
 	return pt;
 }
 
-/*
- * frdrawrange — draw [p0, p1) honouring per-character styles and the current
- * selection (f->p0, f->p1).  pt must be the screen point for p0.
- * Returns the screen point after p1.
- */
 Point
 frdrawrange(Frame *f, Point pt, ulong p0, ulong p1)
 {
-	return drawrange_impl(f, pt, p0, p1, 0, 0);
+	return drawrange(f, pt, p0, p1, 0, 0);
 }
 
-/*
- * frdrawsel — draw [p0, p1) with selection state forced to issel for the
- * entire range (used for mouse-drag selection highlighting).  Styles still
- * apply; only the selection component is overridden.
- */
 void
 frdrawsel(Frame *f, Point pt, ulong p0, ulong p1, int issel)
 {
@@ -216,14 +153,9 @@ frdrawsel(Frame *f, Point pt, ulong p0, ulong p1, int issel)
 		frtick(f, pt, issel);
 		return;
 	}
-	drawrange_impl(f, pt, p0, p1, 1, issel);
+	drawrange(f, pt, p0, p1, 1, issel);
 }
 
-/*
- * frdrawsel0 — draw [p0, p1) with explicit back/text colours, ignoring both
- * styles and selection state.  Used by acme's xselect() for mouse-drag
- * highlights that must use a caller-supplied colour regardless of style.
- */
 Point
 frdrawsel0(Frame *f, Point pt, ulong p0, ulong p1, Image *back, Image *text)
 {

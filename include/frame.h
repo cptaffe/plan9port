@@ -7,6 +7,7 @@ extern "C" {
 AUTOLIB(frame)
 
 typedef struct Frbox Frbox;
+typedef struct Frspan Frspan;
 typedef struct Frame Frame;
 
 enum{
@@ -26,6 +27,12 @@ struct Frbox
 	uchar	*ptr;
 	short	bc;	/* break char */
 	short	minwid;
+};
+
+struct Frspan
+{
+	int		pal;		/* entry in Frame.pal */
+	ulong	nrune;
 };
 
 struct Frame
@@ -51,11 +58,10 @@ struct Frame
 	int			ticked;	/* flag: is tick onscreen? */
 	int			noredraw;	/* don't draw on the screen */
 	int			tickscale;	/* tick scaling factor */
-	/* optional per-character styling */
-	int		nstylecols;	/* number of entries in stylecols (0 = unstyled) */
-	Image	**stylecols;	/* nstylecols*NCOL image pointers; [0..NCOL-1] mirrors cols */
-	int		nstyles;	/* number of run-length style segments */
-	ulong	*styles;	/* 2*nstyles ulongs: {style_index, length, ...} */
+	int		npal;
+	Image	**pal;		/* npal entries of NCOL; the first is cols */
+	int		nspan;
+	Frspan	*span;
 };
 
 ulong	frcharofpt(Frame*, Point);
@@ -71,8 +77,7 @@ void	frinit(Frame*, Rectangle, Font*, Image*, Image**);
 void	frsetrects(Frame*, Rectangle, Image*);
 void	frclear(Frame*, int);
 void	frredraw(Frame*);
-void	frstylesync(Frame*);
-int	frsetstyles(Frame*, int, Image**, int, ulong*);
+int	frsetstyle(Frame*, int, Image**, int, Frspan*);
 void	frstyleinsert(Frame*, ulong, ulong);
 void	frstyledelete(Frame*, ulong, ulong);
 

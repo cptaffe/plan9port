@@ -12,11 +12,7 @@
 #include "dat.h"
 #include "fns.h"
 
-/*
- * Color image cache.  Avoids repeated allocimage calls for the same RGBA value.
- * The cache persists for the lifetime of the process; handles remain valid as
- * long as the display connection is live.
- */
+/* an image for each color used, kept for the life of the process */
 typedef struct ColorEnt ColorEnt;
 struct ColorEnt { ulong rgba; Image *img; };
 static ColorEnt *imgcache;
@@ -43,10 +39,7 @@ colorimage(ulong rgba)
 	return img;
 }
 
-/*
- * parsecolor — "#rrggbb" → 0xRRGGBBFF (RGBA, fully opaque).
- * Returns 1 on success, 0 if the string is not a valid hex color.
- */
+/* "#rrggbb" as opaque RGBA */
 static int
 parsecolor(char *s, ulong *out)
 {
@@ -61,12 +54,8 @@ parsecolor(char *s, ulong *out)
 	return 1;
 }
 
-/*
- * parseproperty — parse one palette property token into an entry.
- * Handles fg=#rrggbb and bg=#rrggbb; other tokens are ignored.
- */
 static void
-parseproperty(WinStyleEntry *e, char *tok)
+parseproperty(Style *e, char *tok)
 {
 	ulong v;
 	if(strncmp(tok, "fg=", 3) == 0 && parsecolor(tok+3, &v))
@@ -75,34 +64,29 @@ parseproperty(WinStyleEntry *e, char *tok)
 		e->bg = v;
 }
 
-/* freeentry — free owned fields of a WinStyleEntry. */
 static void
-freeentry(WinStyleEntry *e)
+freestyle(Style *e)
 {
 	free(e->name);
 	e->name = nil;
 }
 
-/*
- * winclearstyle — free all per-window palette and run data.
- */
 void
 winclearstyle(Window *w)
 {
 	int i;
-	for(i = 0; i < w->nwpalette; i++)
-		freeentry(&w->wpalette[i]);
-	free(w->wpalette);
-	w->wpalette  = nil;
-	w->nwpalette = 0;
-	free(w->wruns);
-	w->wruns  = nil;
-	w->nwruns = 0;
+	for(i = 0; i < w->npal; i++)
+		freestyle(&w->pal[i]);
+	free(w->pal);
+	w->pal  = nil;
+	w->npal = 0;
+	free(w->span);
+	w->span  = nil;
+	w->nspan = 0;
 }
 
-/* findpalette — find a palette entry by name; return index or -1. */
 static int
-findpalette(WinStyleEntry *pal, int npal, char *name)
+findstyle(Style *pal, int npal, char *name)
 {
 	int i;
 	for(i = 0; i < npal; i++)
@@ -111,30 +95,25 @@ findpalette(WinStyleEntry *pal, int npal, char *name)
 	return -1;
 }
 
-/*
- * resolvecolors — compute effective BACK and TEXT Image* for palette index idx,
- * falling back to wpalette[0] (base) then to the frame's default colours.
- */
+/* an entry's colors, else base's, else the frame's */
 static void
-resolvecolors(Window *w, int idx, Frame *f, Image **back, Image **text)
+resolvecolors(Window *w, int p, Frame *f, Image **back, Image **text)
 {
-	WinStyleEntry *e    = &w->wpalette[idx];
-	WinStyleEntry *base = &w->wpalette[0];
+	Style *e    = &w->pal[p];
+	Style *base = &w->pal[0];
 
-	/* BACK: entry.bg → base.bg → frame default */
 	if(e->bg != Nocolor)
 		*back = colorimage(e->bg);
-	else if(idx > 0 && base->bg != Nocolor)
+	else if(p > 0 && base->bg != Nocolor)
 		*back = colorimage(base->bg);
 	else
 		*back = f->cols[BACK];
 	if(*back == nil)
 		*back = f->cols[BACK];
 
-	/* TEXT: entry.fg → base.fg → frame default */
 	if(e->fg != Nocolor)
 		*text = colorimage(e->fg);
-	else if(idx > 0 && base->fg != Nocolor)
+	else if(p > 0 && base->fg != Nocolor)
 		*text = colorimage(base->fg);
 	else
 		*text = f->cols[TEXT];
@@ -142,215 +121,184 @@ resolvecolors(Window *w, int idx, Frame *f, Image **back, Image **text)
 		*text = f->cols[TEXT];
 }
 
-/*
- * winframesync — apply the window's palette and runs to the frame, then repaint.
- *
- * Converts the named palette to the integer-indexed color table that frsetstyles
- * expects, intersects wruns with the visible range, builds a frame-relative RLE,
- * and calls frsetstyles + frredraw.
- */
+/* give the frame the window's palette and its spans in view, and redraw */
 void
 winframesync(Window *w)
 {
 	Frame *f;
 	Text *t;
-	Image **sc;
-	ulong *frstyles, org, frnchars;
-	int nfrstyles, i;
+	Image **pal;
+	Frspan *fs;
+	ulong org, n;
+	int nfs, i;
 	ulong k;
 
-	t        = &w->body;
-	f        = &t->fr;
-	org      = (ulong)t->org;
-	frnchars = (ulong)f->nchars;
+	t   = &w->body;
+	f   = &t->fr;
+	org = (ulong)t->org;
+	n   = (ulong)f->nchars;
 
-	if(w->nwpalette == 0){
-		frsetstyles(f, 0, nil, 0, nil);
+	if(w->npal == 0){
+		frsetstyle(f, 0, nil, 0, nil);
 		frredraw(f);
 		flushimage(display, 1);
 		return;
 	}
 
-	/* Build color table: nwpalette × NCOL. */
-	sc = emalloc(w->nwpalette * NCOL * sizeof(Image*));
-	for(i = 0; i < w->nwpalette; i++){
+	/* a selection keeps its text color, on the usual highlight */
+	pal = emalloc(w->npal * NCOL * sizeof(Image*));
+	for(i = 0; i < w->npal; i++){
 		Image *back, *text;
 		resolvecolors(w, i, f, &back, &text);
-		sc[i*NCOL + BACK]  = back;
-		sc[i*NCOL + HIGH]  = f->cols[HIGH];   /* selection always uses system color */
-		sc[i*NCOL + BORD]  = f->cols[BORD];
-		sc[i*NCOL + TEXT]  = text;
-		sc[i*NCOL + HTEXT] = text;            /* keep styled fg on selection */
+		pal[i*NCOL + BACK]  = back;
+		pal[i*NCOL + HIGH]  = f->cols[HIGH];
+		pal[i*NCOL + BORD]  = f->cols[BORD];
+		pal[i*NCOL + TEXT]  = text;
+		pal[i*NCOL + HTEXT] = text;
 	}
 
-	if(frnchars == 0 || w->nwruns == 0){
-		frsetstyles(f, w->nwpalette, sc, 0, nil);
-		free(sc);
+	if(n == 0 || w->nspan == 0){
+		frsetstyle(f, w->npal, pal, 0, nil);
+		free(pal);
 		frredraw(f);
 		flushimage(display, 1);
 		return;
 	}
 
-	/* Expand runs into a per-character palette-index array for [org, org+frnchars). */
-	ulong *composed = emalloc(frnchars * sizeof(ulong));
-	memset(composed, 0, frnchars * sizeof(ulong)); /* 0 = base */
-	for(i = 0; i < w->nwruns; i++){
-		WinStyleRun *r = &w->wruns[i];
-		ulong rs   = r->start;
-		ulong re   = r->start + r->len;
-		ulong from = rs < org          ? org          : rs;
-		ulong to   = re > org+frnchars ? org+frnchars : re;
+	/* each character in view gets its entry; runs of one become spans */
+	int *c = emalloc(n * sizeof(int));
+	memset(c, 0, n * sizeof(int));
+	for(i = 0; i < w->nspan; i++){
+		Span *s = &w->span[i];
+		ulong s0   = s->start;
+		ulong s1   = s->start + s->len;
+		ulong from = s0 < org   ? org   : s0;
+		ulong to   = s1 > org+n ? org+n : s1;
 		if(from < to)
 			for(k = from-org; k < to-org; k++)
-				composed[k] = (ulong)r->paletteidx;
-		if(rs > org+frnchars)
+				c[k] = s->pal;
+		if(s0 > org+n)
 			break;
 	}
-
-	/* RLE-compress composed[] → frstyles. */
-	frstyles  = emalloc(2*(frnchars+1)*sizeof(ulong));
-	nfrstyles = 0;
-	{
-		ulong cur = composed[0], len = 1;
-		for(k = 1; k < frnchars; k++){
-			if(composed[k] == cur){ len++; continue; }
-			frstyles[nfrstyles*2]   = cur;
-			frstyles[nfrstyles*2+1] = len;
-			nfrstyles++;
-			cur = composed[k]; len = 1;
+	fs  = emalloc(n * sizeof(Frspan));
+	nfs = 0;
+	fs[0].pal = c[0];
+	fs[0].nrune = 1;
+	for(k = 1; k < n; k++){
+		if(c[k] == fs[nfs].pal){
+			fs[nfs].nrune++;
+			continue;
 		}
-		frstyles[nfrstyles*2]   = cur;
-		frstyles[nfrstyles*2+1] = len;
-		nfrstyles++;
+		nfs++;
+		fs[nfs].pal = c[k];
+		fs[nfs].nrune = 1;
 	}
-	free(composed);
+	nfs++;
+	free(c);
 
-	frsetstyles(f, w->nwpalette, sc, nfrstyles, frstyles);
-	free(sc);
-	free(frstyles);
+	frsetstyle(f, w->npal, pal, nfs, fs);
+	free(pal);
+	free(fs);
 	frredraw(f);
 	flushimage(display, 1);
 }
 
-/*
- * winstyleinsert — adjust runs when n runes are inserted at q0.
- * The run containing q0 is split; the inserted gap implicitly uses base.
- */
+/* text inserted inside a span splits it, and is base */
 void
 winstyleinsert(Window *w, uint q0, uint n)
 {
 	int i;
-	WinStyleRun *r;
+	Span *s;
 
-	if(n == 0 || w->nwruns == 0)
+	if(n == 0 || w->nspan == 0)
 		return;
 
-	for(i = 0; i < w->nwruns; i++){
-		r = &w->wruns[i];
-		if((ulong)q0 < r->start){
-			r->start += n;
-		} else if((ulong)q0 < r->start + r->len){
-			/* q0 is inside this run: split it; the gap uses base */
-			ulong left  = (ulong)q0 - r->start;
-			ulong right = r->len - left;
-			int   idx   = r->paletteidx;
+	for(i = 0; i < w->nspan; i++){
+		s = &w->span[i];
+		if((ulong)q0 < s->start){
+			s->start += n;
+		} else if((ulong)q0 < s->start + s->len){
+			ulong left  = (ulong)q0 - s->start;
+			ulong right = s->len - left;
+			int   p     = s->pal;
 			if(left == 0){
-				r->start += n;             /* gap before: just shift */
-			} else if(right == 0){
-				/* gap after: nothing to do */
+				s->start += n;
 			} else {
-				/* real split: shrink left, insert right-part run */
-				r->len = left;
-				w->wruns = erealloc(w->wruns, (w->nwruns+1)*sizeof(WinStyleRun));
-				r = &w->wruns[i];          /* re-fetch after realloc */
-				memmove(&w->wruns[i+2], &w->wruns[i+1],
-				        (w->nwruns-i-1)*sizeof(WinStyleRun));
-				w->wruns[i+1].start      = (ulong)q0 + n;
-				w->wruns[i+1].len        = right;
-				w->wruns[i+1].paletteidx = idx;
-				w->nwruns++;
-				i++;                       /* skip newly inserted run */
+				s->len = left;
+				w->span = erealloc(w->span, (w->nspan+1)*sizeof(Span));
+				memmove(&w->span[i+2], &w->span[i+1],
+				        (w->nspan-i-1)*sizeof(Span));
+				w->span[i+1].start = (ulong)q0 + n;
+				w->span[i+1].len   = right;
+				w->span[i+1].pal   = p;
+				w->nspan++;
+				i++;
 			}
 		}
-		/* q0 exactly at run end: the gap goes after; next run's start shifts */
 	}
 }
 
-/*
- * winstyledelete — adjust runs when runes [q0, q1) are deleted.
- */
 void
 winstyledelete(Window *w, uint q0, uint q1)
 {
-	WinStyleRun *out;
+	Span *out;
 	int nout, i;
 	ulong del, dq0, dq1;
 
-	if(q0 >= q1 || w->nwruns == 0)
+	if(q0 >= q1 || w->nspan == 0)
 		return;
 
 	del = (ulong)(q1 - q0);
 	dq0 = (ulong)q0;
 	dq1 = (ulong)q1;
-	out  = emalloc(w->nwruns * 2 * sizeof(WinStyleRun));
+	out  = emalloc(w->nspan * 2 * sizeof(Span));
 	nout = 0;
 
-	for(i = 0; i < w->nwruns; i++){
-		WinStyleRun *r = &w->wruns[i];
-		ulong rs = r->start, re = r->start + r->len;
+	for(i = 0; i < w->nspan; i++){
+		Span *s = &w->span[i];
+		ulong s0 = s->start, s1 = s->start + s->len;
 
-		if(re <= dq0){
-			out[nout++] = *r;                  /* entirely before: keep */
-		} else if(rs >= dq1){
-			out[nout]        = *r;             /* entirely after: shift */
+		if(s1 <= dq0){
+			out[nout++] = *s;
+		} else if(s0 >= dq1){
+			out[nout]        = *s;
 			out[nout].start -= del;
 			nout++;
 		} else {
-			/* overlaps deletion */
-			ulong left_end   = rs < dq0 ? dq0 : rs;  /* clip left part */
-			ulong right_start = dq1;
-			/* left part [rs, min(dq0, re)) */
-			if(rs < dq0 && dq0 > rs){
-				out[nout].start      = rs;
-				out[nout].len        = dq0 - rs;
-				out[nout].paletteidx = r->paletteidx;
+			if(s0 < dq0){
+				out[nout].start = s0;
+				out[nout].len   = dq0 - s0;
+				out[nout].pal   = s->pal;
 				nout++;
 			}
-			/* right part [max(rs, dq1), re) shifted left */
-			if(re > dq1){
-				ulong clip_s = right_start < rs ? rs : right_start;
-				out[nout].start      = clip_s - del;
-				out[nout].len        = re - clip_s;
-				out[nout].paletteidx = r->paletteidx;
+			if(s1 > dq1){
+				ulong b = dq1 < s0 ? s0 : dq1;
+				out[nout].start = b - del;
+				out[nout].len   = s1 - b;
+				out[nout].pal   = s->pal;
 				nout++;
 			}
-			USED(left_end);
 		}
 	}
-	free(w->wruns);
-	w->wruns  = out;
-	w->nwruns = nout;
+	free(w->span);
+	w->span  = out;
+	w->nspan = nout;
 }
 
-/*
- * winstyleprint — serialise the window's palette and runs as a style file.
- * Returns a malloc'd NUL-terminated string.  Caller must free.
- */
 char*
 winstyleprint(Window *w)
 {
 	char *out;
 	int nout, mout, n, i;
 	char line[512];
-	WinStyleEntry *e;
+	Style *e;
 
 	mout = 256;
 	out  = emalloc(mout);
 	nout = 0;
 
-	/* Palette lines */
-	for(i = 0; i < w->nwpalette; i++){
-		e = &w->wpalette[i];
+	for(i = 0; i < w->npal; i++){
+		e = &w->pal[i];
 		if(e->name == nil)
 			continue;
 		n = snprint(line, sizeof line, ":%s", e->name);
@@ -366,14 +314,13 @@ winstyleprint(Window *w)
 		nout += n;
 	}
 
-	/* Run lines */
-	for(i = 0; i < w->nwruns; i++){
-		WinStyleRun *r = &w->wruns[i];
+	for(i = 0; i < w->nspan; i++){
+		Span *s = &w->span[i];
 		char *name = "base";
-		if(r->paletteidx >= 0 && r->paletteidx < w->nwpalette
-		   && w->wpalette[r->paletteidx].name != nil)
-			name = w->wpalette[r->paletteidx].name;
-		n = snprint(line, sizeof line, "%lud %lud %s\n", r->start, r->len, name);
+		if(s->pal >= 0 && s->pal < w->npal
+		   && w->pal[s->pal].name != nil)
+			name = w->pal[s->pal].name;
+		n = snprint(line, sizeof line, "%lud %lud %s\n", s->start, s->len, name);
 		while(nout + n + 1 > mout){ mout *= 2; out = erealloc(out, mout); }
 		memmove(out + nout, line, n);
 		nout += n;
@@ -383,25 +330,18 @@ winstyleprint(Window *w)
 	return out;
 }
 
-/*
- * Raw parsed run (name not yet resolved to palette index).
- */
-typedef struct RawRun RawRun;
-struct RawRun {
+/* a span as parsed, before its name is looked up */
+typedef struct Rawspan Rawspan;
+struct Rawspan {
 	ulong  start;
 	ulong  len;
-	char  *name;  /* owned; freed after resolution */
+	char  *name;
 };
 
 /*
- * winparsestyle — parse style file content and apply to w.
- *
- * hasaddr=0: full replacement — existing palette and runs are discarded and
- *            replaced by the content of buf.
- * hasaddr=1: partial update — palette entries are merged by name (incoming
- *            entries replace or extend the existing palette), and runs in
- *            [addr.q0, addr.q1) are replaced; run offsets in buf are
- *            relative to addr.q0.
+ * Without an address, buf replaces the palette and spans.  With one, its
+ * entries replace those of the same name, and its spans, counted from
+ * addr.q0, replace those in addr.
  */
 void
 winparsestyle(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
@@ -409,22 +349,18 @@ winparsestyle(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
 	char *p, *e, *nl, *lend;
 	int i, j;
 
-	/* Temporary storage for parsed palette entries */
-	WinStyleEntry *newpal  = nil;
+	Style *newpal  = nil;
 	int            newpalcap = 0, nnewpal = 0;
 
-	/* Temporary storage for parsed runs (names not yet resolved) */
-	RawRun *rawruns  = nil;
-	int     rawruncap = 0, nrawruns = 0;
+	Rawspan *raw  = nil;
+	int     mraw = 0, nraw = 0;
 
-	/* --- First pass: parse all palette and run lines from buf --- */
 	p = buf;
 	e = buf + nbuf;
 	while(p < e){
 		nl   = memchr(p, '\n', e - p);
 		lend = nl ? nl : e;
 
-		/* skip leading whitespace */
 		while(p < lend && (*p == ' ' || *p == '\t'))
 			p++;
 		if(p >= lend || *p == '#'){
@@ -433,9 +369,8 @@ winparsestyle(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
 		}
 
 		if(*p == ':'){
-			/* --- palette line: ":name [prop ...]" --- */
-			p++;   /* skip ':' */
-			/* parse name */
+			/* :name [fg=#rrggbb] [bg=#rrggbb] */
+			p++;
 			char *ns = p;
 			while(p < lend && *p != ' ' && *p != '\t')
 				p++;
@@ -444,16 +379,14 @@ winparsestyle(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
 			char *palname = estrdup(ns);
 			*p = savec;
 
-			/* allocate new entry */
 			if(nnewpal >= newpalcap){
 				newpalcap = newpalcap ? newpalcap*2 : 8;
-				newpal = erealloc(newpal, newpalcap * sizeof(WinStyleEntry));
+				newpal = erealloc(newpal, newpalcap * sizeof(Style));
 			}
-			WinStyleEntry *ne = &newpal[nnewpal++];
+			Style *ne = &newpal[nnewpal++];
 			memset(ne, 0, sizeof *ne);
 			ne->name = palname;
 
-			/* parse property tokens to end of line */
 			while(p < lend){
 				while(p < lend && (*p == ' ' || *p == '\t'))
 					p++;
@@ -466,7 +399,7 @@ winparsestyle(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
 				*p = save2;
 			}
 		} else {
-			/* --- run line: "start length name" --- */
+			/* start length name */
 			char *ep;
 			ulong start = strtoul(p, &ep, 10);
 			if(ep == p){ p = nl ? nl+1 : e; continue; }
@@ -486,14 +419,14 @@ winparsestyle(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
 			*p = save3;
 
 			if(len > 0){
-				if(nrawruns >= rawruncap){
-					rawruncap = rawruncap ? rawruncap*2 : 32;
-					rawruns = erealloc(rawruns, rawruncap * sizeof(RawRun));
+				if(nraw >= mraw){
+					mraw = mraw ? mraw*2 : 32;
+					raw = erealloc(raw, mraw * sizeof(Rawspan));
 				}
-				rawruns[nrawruns].start = start;
-				rawruns[nrawruns].len   = len;
-				rawruns[nrawruns].name  = rname;
-				nrawruns++;
+				raw[nraw].start = start;
+				raw[nraw].len   = len;
+				raw[nraw].name  = rname;
+				nraw++;
 			} else {
 				free(rname);
 			}
@@ -501,134 +434,114 @@ winparsestyle(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
 		p = nl ? nl+1 : e;
 	}
 
-	/* --- Apply palette --- */
 	if(!hasaddr){
-		/* Full replacement: discard existing palette and use newpal. */
 		winclearstyle(w);
-		w->wpalette  = newpal;
-		w->nwpalette = nnewpal;
+		w->pal  = newpal;
+		w->npal = nnewpal;
 		newpal  = nil;
 		nnewpal = 0;
 	} else {
-		/* Partial update: merge new entries into existing palette by name. */
 		for(i = 0; i < nnewpal; i++){
-			int idx = findpalette(w->wpalette, w->nwpalette, newpal[i].name);
-			if(idx >= 0){
-				freeentry(&w->wpalette[idx]);
-				w->wpalette[idx] = newpal[i];
+			int k = findstyle(w->pal, w->npal, newpal[i].name);
+			if(k >= 0){
+				freestyle(&w->pal[k]);
+				w->pal[k] = newpal[i];
 			} else {
-				w->wpalette = erealloc(w->wpalette,
-				    (w->nwpalette+1)*sizeof(WinStyleEntry));
-				w->wpalette[w->nwpalette++] = newpal[i];
+				w->pal = erealloc(w->pal,
+				    (w->npal+1)*sizeof(Style));
+				w->pal[w->npal++] = newpal[i];
 			}
-			newpal[i].name = nil; /* ownership transferred */
+			newpal[i].name = nil;
 		}
 		free(newpal);
 		newpal = nil;
 	}
 
-	/*
-	 * Ensure "base" exists at index 0: it seeds f->cols via frstylesync.
-	 * If "base" was not supplied first, find it and swap it to the front,
-	 * updating all run indices accordingly.  If it's absent entirely,
-	 * prepend a blank entry so index 0 always means "use frame defaults".
-	 */
-	if(w->nwpalette > 0){
-		int bidx = findpalette(w->wpalette, w->nwpalette, "base");
-		if(bidx < 0){
-			/* No "base" entry: prepend a blank one. */
-			w->wpalette = erealloc(w->wpalette,
-			    (w->nwpalette+1)*sizeof(WinStyleEntry));
-			memmove(&w->wpalette[1], &w->wpalette[0],
-			    w->nwpalette*sizeof(WinStyleEntry));
-			memset(&w->wpalette[0], 0, sizeof(WinStyleEntry));
-			w->wpalette[0].name = estrdup("base");
-			w->nwpalette++;
-			for(j = 0; j < w->nwruns; j++)
-				w->wruns[j].paletteidx++;
-		} else if(bidx > 0){
-			/* Swap "base" to index 0. */
-			WinStyleEntry tmp = w->wpalette[0];
-			w->wpalette[0]    = w->wpalette[bidx];
-			w->wpalette[bidx] = tmp;
-			for(j = 0; j < w->nwruns; j++){
-				if(w->wruns[j].paletteidx == 0)
-					w->wruns[j].paletteidx = bidx;
-				else if(w->wruns[j].paletteidx == bidx)
-					w->wruns[j].paletteidx = 0;
+	/* base comes first, as frsetstyle takes the frame's colors from it */
+	if(w->npal > 0){
+		int b = findstyle(w->pal, w->npal, "base");
+		if(b < 0){
+			w->pal = erealloc(w->pal,
+			    (w->npal+1)*sizeof(Style));
+			memmove(&w->pal[1], &w->pal[0],
+			    w->npal*sizeof(Style));
+			memset(&w->pal[0], 0, sizeof(Style));
+			w->pal[0].name = estrdup("base");
+			w->npal++;
+			for(j = 0; j < w->nspan; j++)
+				w->span[j].pal++;
+		} else if(b > 0){
+			Style tmp = w->pal[0];
+			w->pal[0] = w->pal[b];
+			w->pal[b] = tmp;
+			for(j = 0; j < w->nspan; j++){
+				if(w->span[j].pal == 0)
+					w->span[j].pal = b;
+				else if(w->span[j].pal == b)
+					w->span[j].pal = 0;
 			}
 		}
 	}
 
-	/* --- Resolve raw run names → palette indices --- */
-	WinStyleRun *newruns  = nil;
-	int          nnewruns = 0;
-	if(nrawruns > 0){
-		newruns = emalloc(nrawruns * sizeof(WinStyleRun));
-		for(i = 0; i < nrawruns; i++){
-			ulong abs_start = rawruns[i].start;
+	Span *newspan  = nil;
+	int   nnewspan = 0;
+	if(nraw > 0){
+		newspan = emalloc(nraw * sizeof(Span));
+		for(i = 0; i < nraw; i++){
+			ulong q = raw[i].start;
 			if(hasaddr)
-				abs_start += (ulong)addr.q0;
-			int idx = findpalette(w->wpalette, w->nwpalette, rawruns[i].name);
-			if(idx < 0) idx = 0;
-			newruns[nnewruns].start      = abs_start;
-			newruns[nnewruns].len        = rawruns[i].len;
-			newruns[nnewruns].paletteidx = idx;
-			nnewruns++;
-			free(rawruns[i].name);
-			rawruns[i].name = nil;
+				q += (ulong)addr.q0;
+			int k = findstyle(w->pal, w->npal, raw[i].name);
+			if(k < 0)
+				k = 0;
+			newspan[nnewspan].start = q;
+			newspan[nnewspan].len   = raw[i].len;
+			newspan[nnewspan].pal   = k;
+			nnewspan++;
 		}
 	}
-	for(i = 0; i < nrawruns; i++) free(rawruns[i].name);
-	free(rawruns);
+	for(i = 0; i < nraw; i++)
+		free(raw[i].name);
+	free(raw);
 
-	/* --- Apply runs --- */
 	if(!hasaddr){
-		/* Full replacement — wruns already cleared by winclearstyle above. */
-		w->wruns  = newruns;
-		w->nwruns = nnewruns;
+		w->span  = newspan;
+		w->nspan = nnewspan;
 	} else {
-		/*
-		 * Partial: clip existing runs at [addr.q0, addr.q1) boundaries,
-		 * then merge in the new runs and re-sort by start.
-		 */
 		ulong q0 = (ulong)addr.q0, q1 = (ulong)addr.q1;
-		int   mout = w->nwruns * 2 + nnewruns + 4;
-		WinStyleRun *out = emalloc(mout * sizeof(WinStyleRun));
+		int   mout = w->nspan * 2 + nnewspan + 4;
+		Span *out = emalloc(mout * sizeof(Span));
 		int nout = 0;
 
-		for(i = 0; i < w->nwruns; i++){
-			WinStyleRun *r = &w->wruns[i];
-			ulong rs = r->start, re = r->start + r->len;
-			/* left part: [rs, min(re, q0)) */
-			if(rs < q0){
-				ulong clip_e = re < q0 ? re : q0;
-				if(clip_e > rs){
-					out[nout].start      = rs;
-					out[nout].len        = clip_e - rs;
-					out[nout].paletteidx = r->paletteidx;
+		for(i = 0; i < w->nspan; i++){
+			Span *s = &w->span[i];
+			ulong s0 = s->start, s1 = s->start + s->len;
+			if(s0 < q0){
+				ulong end = s1 < q0 ? s1 : q0;
+				if(end > s0){
+					out[nout].start = s0;
+					out[nout].len   = end - s0;
+					out[nout].pal   = s->pal;
 					nout++;
 				}
 			}
-			/* right part: [max(rs, q1), re) */
-			if(re > q1){
-				ulong clip_s = rs > q1 ? rs : q1;
-				if(re > clip_s){
-					out[nout].start      = clip_s;
-					out[nout].len        = re - clip_s;
-					out[nout].paletteidx = r->paletteidx;
+			if(s1 > q1){
+				ulong b = s0 > q1 ? s0 : q1;
+				if(s1 > b){
+					out[nout].start = b;
+					out[nout].len   = s1 - b;
+					out[nout].pal   = s->pal;
 					nout++;
 				}
 			}
 		}
-		/* append new runs */
-		for(i = 0; i < nnewruns; i++)
-			out[nout++] = newruns[i];
-		free(newruns);
+		for(i = 0; i < nnewspan; i++)
+			out[nout++] = newspan[i];
+		free(newspan);
 
-		/* insertion-sort by start (usually nearly sorted) */
+		/* by start; nearly sorted already */
 		for(i = 1; i < nout; i++){
-			WinStyleRun key = out[i];
+			Span key = out[i];
 			j = i - 1;
 			while(j >= 0 && out[j].start > key.start){
 				out[j+1] = out[j];
@@ -637,17 +550,13 @@ winparsestyle(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
 			out[j+1] = key;
 		}
 
-		free(w->wruns);
-		w->wruns  = out;
-		w->nwruns = nout;
+		free(w->span);
+		w->span  = out;
+		w->nspan = nout;
 	}
 }
 
-/*
- * xfidstyleflush — parse accumulated style content and apply, then repaint.
- * Called from xfidclose when a QWstyle fid opened for write is clunked.
- * The window lock is held by the caller.
- */
+/* called with w locked, as a written style file is closed */
 void
 xfidstyleflush(Window *w, char *buf, int nbuf, int hasaddr, Range addr)
 {
