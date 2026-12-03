@@ -29,7 +29,7 @@ colinit(Column *c, Rectangle r)
 	Rectangle r1;
 	Text *t;
 
-	draw(screen, r, display->white, nil, ZP);
+	draw(screen, r, textcols[BACK], nil, ZP);
 	c->r = r;
 	c->w = nil;
 	c->nw = 0;
@@ -45,7 +45,7 @@ colinit(Column *c, Rectangle r)
 	draw(screen, r1, display->black, nil, ZP);
 	textinsert(t, 0, Lheader, 38, TRUE);
 	textsetselect(t, t->file->b.nc, t->file->b.nc);
-	draw(screen, t->scrollr, colbutton, nil, colbutton->r.min);
+	draw(screen, t->scrollr, stylecolor(nil, "button", "tag"), nil, ZP);
 	c->safe = TRUE;
 }
 
@@ -184,7 +184,7 @@ colclose(Column *c, Window *w, int dofree)
 	memmove(c->w+i, c->w+i+1, (c->nw-i)*sizeof(Window*));
 	c->w = realloc(c->w, c->nw*sizeof(Window*));
 	if(c->nw == 0){
-		draw(screen, r, display->white, nil, ZP);
+		draw(screen, r, textcols[BACK], nil, ZP);
 		return;
 	}
 	up = 0;
@@ -244,7 +244,7 @@ colresize(Column *c, Rectangle r)
 	r1 = r;
 	r1.max.y = r1.min.y + c->tag.fr.font->height;
 	textresize(&c->tag, r1, TRUE);
-	draw(screen, c->tag.scrollr, colbutton, nil, colbutton->r.min);
+	draw(screen, c->tag.scrollr, stylecolor(nil, "button", "tag"), nil, ZP);
 	r1.min.y = r1.max.y;
 	r1.max.y += Border;
 	draw(screen, r1, display->black, nil, ZP);

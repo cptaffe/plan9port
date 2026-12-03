@@ -1,0 +1,38 @@
+# dracula: Dracula's colors (draculatheme.com); theme(7)'s format.
+
+tag	fg=f8f8f2 bg=21222c
+tagsel1	bg=44475a
+tagbord	6272a4
+body	fg=f8f8f2 bg=282a36
+bodysel1	bg=44475a
+bodybord	44475a
+dirty	ff79c6
+tagsel2	cb3a2a
+bodysel2	cb3a2a
+tagsel3	14710a
+bodysel3	14710a
+
+# roles
+comment	fg=6272a4
+keyword	fg=ff79c6
+string	fg=f1fa8c
+type	fg=8be9fd
+number	fg=bd93f9
+operator	fg=f8f8f2
+function	fg=50fa7b
+macro	fg=ff79c6
+namespace	fg=8be9fd
+variable	fg=f8f8f2
+error	fg=ff5555 bg=ff555526
+warning	fg=ffb86c bg=ffb86c1a
+info	fg=8be9fd
+hint	fg=6272a4
+highlight	fg=282a36 bg=f1fa8c
+bold	fg=ffb86c
+italic	fg=f1fa8c
+heading1	fg=bd93f9 bg=bd93f91a
+heading2	fg=bd93f9
+heading3	fg=bd93f9
+heading4	fg=bd93f9
+heading5	fg=bd93f9
+heading6	fg=bd93f9

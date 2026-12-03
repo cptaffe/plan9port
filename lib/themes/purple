@@ -1,0 +1,39 @@
+# purple: a purple note, for a window of its own (Theme purple); theme(7)'s format.
+# Its roles are Alucard's, darkened where the note needs it.
+
+tag	fg=000000 bg=cdb0f0
+tagsel1	bg=b598e0
+tagbord	553388
+body	fg=22142b bg=ece0fb
+bodysel1	bg=b598e0
+bodybord	553388
+dirty	6a2fb0
+tagsel2	cb3a2a
+bodysel2	cb3a2a
+tagsel3	14710a
+bodysel3	14710a
+
+# roles
+comment	fg=6c664b
+keyword	fg=a3144d
+string	fg=776313
+type	fg=036a96
+number	fg=644ac9
+operator	fg=22142b
+function	fg=14710a
+macro	fg=a3144d
+namespace	fg=036a96
+variable	fg=22142b
+error	fg=9d2d20 bg=cb3a2a26
+warning	fg=8c4211 bg=a34d1426
+info	fg=036a96
+hint	fg=6c664b
+bold	fg=a34d14
+italic	fg=776313
+highlight	fg=1f1f1f bg=ffe040
+heading1	fg=5a42b5 bg=644ac926
+heading2	fg=644ac9
+heading3	fg=644ac9
+heading4	fg=644ac9
+heading5	fg=644ac9
+heading6	fg=644ac9

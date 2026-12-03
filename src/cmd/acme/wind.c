@@ -17,7 +17,7 @@ int	winid;
 void
 wininit(Window *w, Window *clone, Rectangle r)
 {
-	Rectangle r1, br;
+	Rectangle r1;
 	File *f;
 	Reffont *rf;
 	Rune *rp;
@@ -70,15 +70,13 @@ wininit(Window *w, Window *clone, Rectangle r)
 	f = fileaddtext(f, &w->body);
 	w->body.what = Body;
 	textinit(&w->body, f, r1, rf, textcols);
+	memmove(w->cols, textcols, sizeof w->cols);
 	r1.min.y -= 1;
 	r1.max.y = r1.min.y+1;
 	draw(screen, r1, tagcols[BORD], nil, ZP);
 	textscrdraw(&w->body);
 	w->r = r;
-	br.min = w->tag.scrollr.min;
-	br.max.x = br.min.x + Dx(button->r);
-	br.max.y = br.min.y + Dy(button->r);
-	draw(screen, br, button, nil, button->r.min);
+	windrawbutton(w);
 	w->filemenu = TRUE;
 	w->maxlines = w->body.fr.maxlines;
 	w->autoindent = globalautoindent;
@@ -96,16 +94,20 @@ wininit(Window *w, Window *clone, Rectangle r)
 void
 windrawbutton(Window *w)
 {
-	Image *b;
+	Image **c, *b;
 	Rectangle br;
 
-	b = button;
-	if(!w->isdir && !w->isscratch && (w->body.file->mod || w->body.ncache))
-		b = modbutton;
+	c = w->tag.fr.cols;
+	b = c[BACK];
+	if(styleset(w, "button"))
+		b = stylecolor(w, "button", "tag");
 	br.min = w->tag.scrollr.min;
-	br.max.x = br.min.x + Dx(b->r);
-	br.max.y = br.min.y + Dy(b->r);
-	draw(screen, br, b, nil, b->r.min);
+	br.max.x = br.min.x + Scrollwid;
+	br.max.y = br.min.y + font->height+1;
+	draw(screen, br, b, nil, ZP);
+	border(screen, br, ButtonBorder, c[BORD], ZP);
+	if(!w->isdir && !w->isscratch && (w->body.file->mod || w->body.ncache))
+		draw(screen, insetrect(br, ButtonBorder), stylecolor(w, "dirty", "tag"), nil, ZP);
 }
 
 int
@@ -231,12 +233,12 @@ winresize(Window *w, Rectangle r, int safe, int keepextra)
 		if(y+1+w->body.fr.font->height <= r.max.y){	/* room for one line */
 			r1.min.y = y;
 			r1.max.y = y+1;
-			draw(screen, r1, tagcols[BORD], nil, ZP);
+			draw(screen, r1, w->tag.fr.cols[BORD], nil, ZP);
 			y++;
 			r1.min.y = min(y, r.max.y);
 			r1.max.y = r.max.y;
 		}else{
-			draw(screen, r1, textcols[BACK], nil, ZP);
+			draw(screen, r1, w->body.fr.cols[BACK], nil, ZP);
 			r1.min.y = y;
 			r1.max.y = y;
 		}

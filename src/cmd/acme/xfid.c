@@ -115,6 +115,19 @@ out:
 	respond(x, &fc, nil);
 }
 
+/* a spans or styles file opened: whether for writing */
+static int
+stylebufopen(Xfid *x)
+{
+	Stylebuf *b;
+
+	b = &x->f->style;
+	free(b->buf);
+	memset(b, 0, sizeof *b);
+	b->open = (x->fcall.mode&3) == OWRITE || (x->fcall.mode&3) == ORDWR;
+	return b->open;
+}
+
 void
 xfidopen(Xfid *x)
 {
@@ -135,7 +148,7 @@ xfidopen(Xfid *x)
 		case QWbody:
 		case QWdata:
 		case QWxdata:
-		case QWstyle:
+		case QWspans:
 		case QWlog:
 			/* The guard moves onto this fid; see wantseq in dat.h. */
 			x->f->seq = w->wantseq;
@@ -151,6 +164,7 @@ xfidopen(Xfid *x)
 			if(w->nopen[q]++ == 0){
 				w->addr = range(0, 0);
 				w->limit = range(-1,-1);
+				w->hasaddr = 0;
 			}
 			break;
 		case QWdata:
@@ -191,23 +205,21 @@ xfidopen(Xfid *x)
 		case QWlog:
 			xfidwinlogopen(x, w);
 			break;
-		case QWstyle:
-			/*
-			 * Snapshot addr at open time; it is consumed at clunk.
-			 * Fail immediately if this fid's seq guard doesn't match,
-			 * same as data rejecting a mismatched write.
-			 */
-			if((x->fcall.mode & 3) == OWRITE ||
-			   (x->fcall.mode & 3) == ORDWR){
+		case QWspans:
+			/* the spans written count from addr, as it is now */
+			if(stylebufopen(x)){
 				if(!seqok(x, w)){
 					winunlock(w);
 					respond(x, &fc, "seq mismatch");
 					return;
 				}
-				x->f->styleopen    = 1;
-				x->f->stylehasaddr = w->hasaddr;
-				x->f->styleaddr    = w->addr;
+				x->f->style.hasaddr = w->hasaddr;
+				x->f->style.addr = w->addr;
+				w->hasaddr = 0;
 			}
+			break;
+		case QWstyles:
+			stylebufopen(x);
 			break;
 		case QWrdsel:
 			/*
@@ -284,6 +296,9 @@ xfidopen(Xfid *x)
 				return;
 			}
 			break;
+		case Qstyles:
+			stylebufopen(x);
+			break;
 		}
 	}
 	fc.qid = x->f->qid;
@@ -299,15 +314,14 @@ xfidclose(Xfid *x)
 	Window *w;
 	int q;
 	Text *t;
+	Stylebuf *sb;
 
 	w = x->f->w;
-	x->f->busy = FALSE;
-	x->f->w = nil;
+	sb = &x->f->style;
 	if(x->f->open == FALSE){
 		if(w != nil)
 			winclose(w);
-		respond(x, &fc, nil);
-		return;
+		goto Done;
 	}
 
 	q = FILE(x->f->qid);
@@ -383,21 +397,14 @@ xfidclose(Xfid *x)
 		case QWlog:
 			xfidwinlogclose(x, w);
 			break;
-		case QWstyle:
-			if(x->f->styleopen){
-				/* Runs computed for an older body are dropped. */
-				if(seqok(x, w))
-					xfidstyleflush(w, x->f->stylebuf, x->f->nstylebuf,
-					               x->f->stylehasaddr, x->f->styleaddr);
-				if(x->f->stylehasaddr)
-					w->hasaddr = 0;
-				free(x->f->stylebuf);
-				x->f->stylebuf     = nil;
-				x->f->nstylebuf    = 0;
-				x->f->mstylebuf    = 0;
-				x->f->styleopen    = 0;
-				x->f->stylehasaddr = 0;
-			}
+		case QWspans:
+			/* spans for an older body are dropped */
+			if(sb->wrote && w->col != nil && seqok(x, w))
+				winspansflush(w, sb->buf, sb->n, sb->hasaddr, sb->addr);
+			break;
+		case QWstyles:
+			if(sb->wrote && w->col != nil)
+				winstylesflush(w, sb->buf, sb->n);
 			break;
 		case QWrdsel:
 			close(w->rdselfd);
@@ -423,8 +430,18 @@ xfidclose(Xfid *x)
 		case Qeditout:
 			qunlock(&editoutlk);
 			break;
+		case Qstyles:
+			if(sb->wrote)
+				themeflush(sb->buf, sb->n);
+			break;
 		}
 	}
+Done:
+	/* only now may the fid be reused: this may have waited for the window */
+	free(sb->buf);
+	memset(sb, 0, sizeof *sb);
+	x->f->busy = FALSE;
+	x->f->w = nil;
 	respond(x, &fc, nil);
 }
 
@@ -451,6 +468,17 @@ xfidread(Xfid *x)
 			return;
 		case Qlog:
 			xfidlogread(x);
+			return;
+		case Qstyles:
+			b = themeprint();
+			n = strlen(b);
+			off = x->fcall.offset;
+			if(off > n)
+				off = n;
+			fc.count = min(x->fcall.count, n-off);
+			fc.data = b+off;
+			respond(x, &fc, nil);
+			free(b);
 			return;
 		default:
 			warning(nil, "unknown qid %d\n", q);
@@ -512,28 +540,22 @@ xfidread(Xfid *x)
 		xfidwinlogread(x, w);
 		break;
 
-	case QWstyle:
-	{
-		if(!seqok(x, w)){
+	case QWspans:
+	case QWstyles:
+		if(q == QWspans && !seqok(x, w)){
 			respond(x, &fc, "seq mismatch");
 			break;
 		}
-		/* Return current body styles as "idx start end\n" text. */
-		char *b;
-		uint n;
-		b = winstyleprint(w);
+		b = q == QWspans ? winspansprint(w) : winstylesprint(w);
 		n = strlen(b);
 		off = x->fcall.offset;
 		if(off > n)
 			off = n;
-		if(off + x->fcall.count > n)
-			x->fcall.count = n - off;
-		fc.count = x->fcall.count;
-		fc.data  = b + off;
+		fc.count = min(x->fcall.count, n-off);
+		fc.data = b+off;
 		respond(x, &fc, nil);
 		free(b);
 		break;
-	}
 
 	case QWdata:
 		if(!seqok(x, w)){
@@ -547,6 +569,7 @@ xfidread(Xfid *x)
 		}
 		w->addr.q0 += xfidruneread(x, &w->body, w->addr.q0, w->body.file->b.nc);
 		w->addr.q1 = w->addr.q0;
+		w->hasaddr = 0;
 		break;
 
 	case QWxdata:
@@ -560,6 +583,7 @@ xfidread(Xfid *x)
 			break;
 		}
 		w->addr.q0 += xfidruneread(x, &w->body, w->addr.q0, w->addr.q1);
+		w->hasaddr = 0;
 		break;
 
 	case QWtag:
@@ -640,6 +664,7 @@ xfidwrite(Xfid *x)
 	Range a;
 	Text *t;
 	uint q0, tq0, tq1;
+	Stylebuf *sb;
 
 	qid = FILE(x->f->qid);
 	w = x->f->w;
@@ -770,6 +795,7 @@ xfidwrite(Xfid *x)
 		free(r);
 		w->addr.q0 += nr;
 		w->addr.q1 = w->addr.q0;
+		w->hasaddr = 0;
 		seqadvance(x, w);
 		fc.count = x->fcall.count;
 		respond(x, &fc, nil);
@@ -783,29 +809,30 @@ xfidwrite(Xfid *x)
 		respond(x, &fc, Eperm);
 		break;
 
-	case QWstyle:
-	{
-		/*
-		 * Accumulate write data in the Fid's stylebuf.  Parsing and
-		 * winframesync are deferred to xfidclose so the whole Apply
-		 * (open → N writes → close) is one atomic update.
-		 */
-		Fid *f = x->f;
-		int  n = x->fcall.count;
-		if(!seqok(x, w)){
+	case Qstyles:
+	case QWspans:
+	case QWstyles:
+		/* gathered, to be applied as one when the file is closed */
+		sb = &x->f->style;
+		if(!sb->open){
+			respond(x, &fc, Eperm);
+			break;
+		}
+		if(qid == QWspans && !seqok(x, w)){
 			respond(x, &fc, "seq mismatch");
 			break;
 		}
-		if(f->nstylebuf + n > f->mstylebuf){
-			f->mstylebuf = f->nstylebuf + n + 4096;
-			f->stylebuf  = erealloc(f->stylebuf, f->mstylebuf);
+		sb->wrote = 1;
+		nb = x->fcall.count;
+		if(sb->n+nb > sb->m){
+			sb->m = sb->n+nb+4096;
+			sb->buf = erealloc(sb->buf, sb->m);
 		}
-		memmove(f->stylebuf + f->nstylebuf, x->fcall.data, n);
-		f->nstylebuf += n;
-		fc.count = x->fcall.count;
+		memmove(sb->buf+sb->n, x->fcall.data, nb);
+		sb->n += nb;
+		fc.count = nb;
 		respond(x, &fc, nil);
 		break;
-	}
 
 	case QWtag:
 		t = &w->tag;

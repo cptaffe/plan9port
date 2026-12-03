@@ -1,0 +1,127 @@
+.TH THEME 7
+.SH NAME
+theme \- color themes for acme
+.SH SYNOPSIS
+.B \*9/lib/themes/*
+.SH DESCRIPTION
+A theme file sets the colors
+.MR acme (1)
+uses to draw its windows and the styled text in them.
+.I Acme
+loads one when it starts, with the
+.B -s
+option, and accepts others while it runs through the
+.B styles
+files described in
+.MR acme (4) ,
+either for all windows or for one.
+Colors a theme does not set keep their defaults.
+.PP
+Each line holds a name followed by colors, separated by white space:
+.IP
+.EX
+tag	fg=000000 bg=eaffff
+bodybord	99994c
+keyword	fg=0000aa
+error	fg=cc0000 bg=ff000026
+.EE
+.PP
+A color is six hexadecimal digits,
+.IR rrggbb ,
+or eight,
+.IR rrggbbaa ,
+where
+.I aa
+is the opacity; a leading
+.L #
+is optional.
+A color prefixed by
+.B fg=
+or
+.B bg=
+sets the text or background color;
+an unprefixed color sets the text color, except as noted below.
+Names begin with a letter, optionally preceded by a colon.
+Lines beginning with
+.L #
+are comments, and unrecognized words are ignored.
+If a name appears more than once, the last line wins.
+.PP
+A translucent background is blended with the tag or body color;
+.B tag
+and
+.B body
+background colors must be opaque.
+.B Styles
+entries for a window override global entries by name;
+a window's
+.B tag
+or
+.B body
+entry overrides the theme's color by color.
+.SS Names
+.TF bodybord
+.TP
+.BR tag ", " body
+the text and background of tags and bodies.
+.TP
+.BR tagsel1 ", " bodysel1
+selected text in each.
+.TP
+.BR tagbord ", " bodybord
+the lines around a window's tag and its layout box,
+and the line between the body's scroll bar and its text.
+.TP
+.BR trough ", " thumb
+the body's scroll bar;
+by default
+.B bodybord
+and the body's background.
+.TP
+.BR button ", " dirty
+the center of the layout box of a column or window
+(by default, for a window, the tag's background),
+and of a modified window.
+.TP
+.BR tagsel2 ", " bodysel2 ", " tagsel3 ", " bodysel3
+the background of text swept with buttons 2 and 3 in each.
+.PD
+.PP
+For the first four, an unprefixed color sets the background.
+The last ten take a single unprefixed color,
+drawn over the background of the tag or body.
+.PP
+Any other name is a style that programs assign to runs of text through the
+.B spans
+files, such as
+.BR keyword ,
+.BR comment ,
+and
+.BR string .
+Diagnostics use
+.BR error ,
+.BR warning ,
+.BR info ,
+and
+.BR hint .
+.SH FILES
+.TP
+.B \*9/lib/themes
+.B alucard
+is light;
+.B dark
+and
+.B dracula
+are dark;
+.BR yellow ,
+.BR green ,
+.BR red ,
+.BR blue ,
+and
+.BR purple ,
+for notes in windows of their own (see
+.MR theme (1) )
+.SH SEE ALSO
+.MR acme (1) ,
+.MR acme (4) ,
+.MR theme (1)

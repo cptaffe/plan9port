@@ -63,21 +63,12 @@ textredraw(Text *t, Rectangle r, Font *f, Image *b, int odx)
 			textreset(t);
 			textcolumnate(t, t->w->dlp,  t->w->ndl);
 			textshow(t, 0, 0, 1);
-			/*
-			 * The entire directory text was regenerated; any existing
-			 * style byte-offsets refer to a layout that no longer exists.
-			 * Drop them so future redraws and scrolls start clean.
-			 */
-			winclearstyle(t->w);
+			/* the listing is new; the spans were for the old one */
+			winclearspans(t->w);
 		}
 	}else{
 		textfill(t);
 		textsetselect(t, t->q0, t->q1);
-		/*
-		 * Re-apply per-window styles after textfill has drawn the frame
-		 * content with plain colours.  frredraw inside winframesync
-		 * repaints everything with the correct style colours.
-		 */
 		if(t->what == Body && t->w != nil && t->w->npal > 0)
 			winframesync(t->w);
 	}
@@ -415,21 +406,18 @@ textinsert(Text *t, uint q0, Rune *r, uint n, int tofile)
 		frinsert(&t->fr, r, r+n, q0-t->org);
 		/* frinsert now owns frstyleinsert + frdrawrange internally */
 	}
-	/* keep file-absolute style layers in sync */
-	if(t->what == Body && t->w != nil && t->w->nspan > 0)
-		winstyleinsert(t->w, q0, n);
-	/* notify per-window edit log readers */
-	if(t->what == Body && t->w != nil)
-		winlogedit(t->w, 'I', (ulong)q0, (ulong)(q0+n), r, (int)n);
-	if(t->w){
-		c = 'i';
-		if(t->what == Body)
-			c = 'I';
-		if(n <= EVENTSIZE)
-			winevent(t->w, "%c%d %d 0 %d %.*S\n", c, q0, q0+n, n, n, r);
-		else
-			winevent(t->w, "%c%d %d 0 0 \n", c, q0, q0+n, n);
+	if(!t->w)
+		return;
+	c = 'i';
+	if(t->what == Body){
+		c = 'I';
+		winspansinsert(t->w, q0, n);
+		winlogedit(t->w, 'I', q0, q0+n, r, n);
 	}
+	if(n <= EVENTSIZE)
+		winevent(t->w, "%c%d %d 0 %d %.*S\n", c, q0, q0+n, n, n, r);
+	else
+		winevent(t->w, "%c%d %d 0 0 \n", c, q0, q0+n, n);
 }
 
 void
@@ -526,18 +514,15 @@ textdelete(Text *t, uint q0, uint q1, int tofile)
 		frdelete(&t->fr, p0, p1);	/* frstyledelete called internally */
 		textfill(t);
 	}
-	/* keep file-absolute style layers in sync */
-	if(t->what == Body && t->w != nil && t->w->nspan > 0)
-		winstyledelete(t->w, q0, q1);
-	/* notify per-window edit log readers */
-	if(t->what == Body && t->w != nil)
-		winlogedit(t->w, 'D', (ulong)q0, (ulong)q1, nil, 0);
-	if(t->w){
-		c = 'd';
-		if(t->what == Body)
-			c = 'D';
-		winevent(t->w, "%c%d %d 0 0 \n", c, q0, q1);
+	if(!t->w)
+		return;
+	c = 'd';
+	if(t->what == Body){
+		c = 'D';
+		winspansdelete(t->w, q0, q1);
+		winlogedit(t->w, 'D', q0, q1, nil, 0);
 	}
+	winevent(t->w, "%c%d %d 0 0 \n", c, q0, q1);
 }
 
 void
@@ -1461,13 +1446,24 @@ textselect23(Text *t, uint *q0, uint *q1, Image *high, int mask)
 	return buts;
 }
 
+/* the color of a sweep with button but, 2 or 3, in t */
+static Image*
+sweepcolor(Text *t, int but)
+{
+	char *under, name[16];
+
+	under = t->what == Body ? "body" : "tag";
+	snprint(name, sizeof name, "%ssel%d", under, but);
+	return stylecolor(t->w, name, under);
+}
+
 int
 textselect2(Text *t, uint *q0, uint *q1, Text **tp)
 {
 	int buts;
 
 	*tp = nil;
-	buts = textselect23(t, q0, q1, but2col, 4);
+	buts = textselect23(t, q0, q1, sweepcolor(t, 2), 4);
 	if(buts & 4)
 		return 0;
 	if(buts & 1){	/* pick up argument */
@@ -1482,7 +1478,7 @@ textselect3(Text *t, uint *q0, uint *q1)
 {
 	int h;
 
-	h = (textselect23(t, q0, q1, but3col, 1|2) == 0);
+	h = (textselect23(t, q0, q1, sweepcolor(t, 3), 1|2) == 0);
 	return h;
 }
 
@@ -1749,7 +1745,6 @@ textsetorigin(Text *t, uint org, int exact)
 	textsetselect(t, t->q0, t->q1);
 	if(fixup && t->fr.p1 > t->fr.p0)
 		frdrawsel(&t->fr, frptofchar(&t->fr, t->fr.p1-1), t->fr.p1-1, t->fr.p1, 1);
-	/* re-apply styles: t->org just changed so frame-relative offsets must be recomputed */
 	if(t->what == Body && t->w != nil && t->w->npal > 0)
 		winframesync(t->w);
 }

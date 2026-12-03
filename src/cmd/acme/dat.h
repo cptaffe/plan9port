@@ -9,6 +9,7 @@ enum {
   Qlabel,
   Qlog,
   Qnew,
+  Qstyles,
 
   QWaddr,
   QWbody,
@@ -19,7 +20,8 @@ enum {
   QWevent,
   QWlog,
   QWseq,
-  QWstyle,
+  QWspans,
+  QWstyles,
   QWrdsel,
   QWwrsel,
   QWtag,
@@ -53,6 +55,7 @@ typedef struct Reffont Reffont;
 typedef struct Row Row;
 typedef struct Runestr Runestr;
 typedef struct Style Style;
+typedef struct Stylebuf Stylebuf;
 typedef struct Span Span;
 typedef struct Text Text;
 typedef struct Timer Timer;
@@ -255,7 +258,7 @@ struct WinEditLog {
   int     closed;     /* window closing: wake readers with EOF */
 };
 
-/* a window's palette entry; the first is "base" */
+/* a style: a name and its colors, as a line of a styles file has them */
 struct Style
 {
 	char	*name;
@@ -263,10 +266,22 @@ struct Style
 	ulong	bg;
 };
 
-/* parsed colors are opaque, so never 0 */
+/* spans and styles: what is written, applied as the file is closed */
+struct Stylebuf
+{
+	int	open;	/* for writing */
+	int	wrote;	/* even nothing */
+	int	hasaddr;	/* spans: addr, when opened */
+	Range	addr;
+	char	*buf;
+	int	n;
+	int	m;
+};
+
+/* a color of 0 is wholly transparent, which is no color at all */
 enum { Nocolor = 0 };
 
-/* a span of the body in one style; a window's are sorted and disjoint */
+/* a span of the body in one style; a window's are sorted by start */
 struct Span
 {
 	ulong	start;
@@ -288,11 +303,11 @@ struct Window {
   uchar showdel;
   int id;
   Range addr;
-  int hasaddr;   /* 1 after a write to addr, cleared when style fid opens OWRITE */
+  int hasaddr;   /* addr was written since it was opened; a spans fid takes it */
   int seq;       /* monotonic edit count; incremented on each body edit (winlogedit) */
   int wantseq;   /* seq guard armed by writing seq; -1=unset.  Like addr,
                     reset when seq is opened with nopen 0->1; moved onto the
-                    fid of the next guarded open (body, data, xdata, style,
+                    fid of the next guarded open (body, data, xdata, spans,
                     log) */
   Range limit;
   uchar nopen[QMAX];
@@ -324,10 +339,13 @@ struct Window {
   int taglines;
   Rectangle tagtop;
   QLock editoutlk;
-  Style *pal;
+  Style *pal;	/* the names spans use; the first is "body" */
   int npal;
   Span *span;
   int nspan;
+  Style *styles;	/* the window's styles file */
+  int nstyles;
+  Image *cols[NCOL];	/* the body's, from body, bodysel1 and bodybord */
 
   WinEditLog editlog; /* per-window body edit notification log */
 };
@@ -344,6 +362,7 @@ void winsettag1(Window *);
 void wincommit(Window *, Text *);
 int winresize(Window *, Rectangle, int, int);
 void winclose(Window *);
+void windrawbutton(Window *);
 void windelete(Window *);
 int winclean(Window *, int);
 void windirfree(Window *);
@@ -452,14 +471,7 @@ struct Fid {
   int logmismatch;   /* 1: next log read returns "seq mismatch" error */
   int seq;           /* seq guard taken from w->wantseq at open; -1 if none */
 
-  /* QWstyle write accumulation */
-  /* QWstyle addr/seq captured at open; cleared from window immediately */
-  int   styleopen;     /* 1 if opened for OWRITE/ORDWR */
-  int   stylehasaddr;  /* addr was non-zero when style file was opened */
-  Range styleaddr;     /* addr captured at open time (for partial updates) */
-  char *stylebuf;      /* accumulated write data */
-  int   nstylebuf;     /* bytes used */
-  int   mstylebuf;     /* bytes allocated */
+  Stylebuf style;
 };
 
 struct Xfid {
@@ -580,11 +592,6 @@ Mouse *mouse;
 Mousectl *mousectl;
 Keyboardctl *keyboardctl;
 Reffont reffont;
-Image *modbutton;
-Image *colbutton;
-Image *button;
-Image *but2col;
-Image *but3col;
 Cursor boxcursor;
 Cursor2 boxcursor2;
 Row row;
@@ -607,7 +614,7 @@ char *objtype;
 char *home;
 char *acmeshell;
 char *fontnames[2];
-Image *tagcols[NCOL];
+Image *tagcols[NCOL];	/* acme's under the theme */
 Image *textcols[NCOL];
 
 

@@ -74,6 +74,7 @@ Dirtab dirtab[]=
 	{ "label",		QTFILE,	Qlabel,	0600 },
 	{ "log",		QTFILE,	Qlog,	0400 },
 	{ "new",		QTDIR,	Qnew,	0500|DMDIR },
+	{ "styles",		QTFILE,	Qstyles,	0600 },
 	{ nil, }
 };
 
@@ -90,7 +91,8 @@ Dirtab dirtabw[]=
 	{ "log",		QTFILE,		QWlog,		0400 },
 	{ "rdsel",		QTFILE,		QWrdsel,		0400 },
 	{ "seq",		QTFILE,		QWseq,		0600 },
-	{ "style",		QTFILE,		QWstyle,		0600 },
+	{ "spans",		QTFILE,		QWspans,		0600 },
+	{ "styles",		QTFILE,		QWstyles,		0600 },
 	{ "wrsel",		QTFILE,		QWwrsel,		0200 },
 	{ "tag",		QTAPPEND,	QWtag,		0600|DMAPPEND },
 	{ "xdata",		QTFILE,		QWxdata,		0600 },

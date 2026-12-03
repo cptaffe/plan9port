@@ -23,6 +23,10 @@ acme, win, awd \- interactive text windows
 .I mtpt
 ]
 [
+.B -s
+.I theme
+]
+[
 .B -l
 .I file
 |
@@ -90,6 +94,19 @@ to use FUSE (see
 to mount itself at
 .IR mtpt .
 (Experimental.)
+.PP
+The
+.B -s
+option loads the colors of the windows from
+.IR theme ,
+in the format described in
+.MR theme (7) .
+They may be changed while
+.I acme
+runs through the
+.B styles
+files described in
+.MR acme (4) .
 .PP
 .SS Windows
 .I Acme
@@ -779,7 +796,9 @@ MIPS-specific binaries for applications
 .br
 .B \*9/bin/awd
 .SH SEE ALSO
-.MR acme (4)
+.MR acme (4) ,
+.MR theme (1) ,
+.MR theme (7)
 .br
 Rob Pike,
 .I

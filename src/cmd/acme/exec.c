@@ -716,7 +716,7 @@ get(Text *et, Text *t, Text *argt, int flag1, int _0, Rune *arg, int narg)
 	}
 	free(addr);
 	/* the spans describe the old body */
-	winclearstyle(w);
+	winclearspans(w);
 	winframesync(w);
 	xfidlog(w, "get");
 }

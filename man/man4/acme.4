@@ -132,6 +132,18 @@ write it to
 For more control, open
 .BR /dev/new/ctl
 and use the interface described below.
+.TP
+.B styles
+holds the theme, in the format described in
+.MR theme (7) ,
+that colors every window.
+When read, it returns the colors of each name
+.I acme
+draws, followed by the other names in the theme.
+Text written to
+.B styles
+replaces the theme when the file is closed, and the windows are redrawn;
+writing nothing restores the default colors.
 .LP
 .PP
 Each
@@ -426,6 +438,36 @@ have been if the
 .B event
 file had not been open.
 .TP
+.B spans
+holds the styled runs of the body, one per line:
+a start and a length, in characters (not bytes), and a style name.
+Each run is drawn in the colors the window's
+.B styles
+or the theme give its name.
+Text written to
+.B spans
+replaces the runs when the file is closed.
+If
+.B addr
+was written before
+.B spans
+was opened, the starts are relative to the address and only the runs within it are replaced;
+reading or writing
+.B data
+or
+.B xdata
+cancels this use of the address.
+Runs move with edits to the body; text inserted within a run is not styled.
+Runs should not overlap.
+.TP
+.B styles
+holds the window's own theme, which overrides the one in the
+.B styles
+file above.
+Text written to
+.B styles
+replaces it when the file is closed; writing nothing removes it.
+.TP
 .B tag
 holds contents of the window tag.  It may be read at any byte offset.
 Text written to
@@ -442,4 +484,5 @@ except that reads stop at the end address.
 .B \*9/src/cmd/acme
 .SH SEE ALSO
 .MR rio (1) ,
-.MR acme (1)
+.MR acme (1) ,
+.MR theme (7)

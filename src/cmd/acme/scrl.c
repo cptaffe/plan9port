@@ -56,7 +56,7 @@ void
 textscrdraw(Text *t)
 {
 	Rectangle r, r1, r2;
-	Image *b;
+	Image *b, *trough, *thumb;
 
 	if(t->w==nil || t!=&t->w->body)
 		return;
@@ -70,8 +70,14 @@ textscrdraw(Text *t)
 	r2 = scrpos(r1, t->org, t->org+t->fr.nchars, t->file->b.nc);
 	if(!eqrect(r2, t->lastsr)){
 		t->lastsr = r2;
-		draw(b, r1, t->fr.cols[BORD], nil, ZP);
-		draw(b, r2, t->fr.cols[BACK], nil, ZP);
+		trough = t->fr.cols[BORD];
+		thumb = t->fr.cols[BACK];
+		if(styleset(t->w, "trough"))
+			trough = stylecolor(t->w, "trough", "body");
+		if(styleset(t->w, "thumb"))
+			thumb = stylecolor(t->w, "thumb", "body");
+		draw(b, r1, trough, nil, ZP);
+		draw(b, r2, thumb, nil, ZP);
 		r2.min.x = r2.max.x-1;
 		draw(b, r2, t->fr.cols[BORD], nil, ZP);
 		draw(t->fr.b, r, b, nil, Pt(0, r1.min.y));
