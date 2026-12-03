@@ -1,0 +1,87 @@
+.TH THEME 1
+.SH NAME
+Theme, Blink \- change the colors of an acme window
+.SH SYNOPSIS
+.B Theme
+[
+.I name
+]
+.PP
+.B Blink
+[
+.B -t
+.I theme
+|
+.I name
+\&... ] [
+.I n
+[
+.I on
+[
+.I off
+] ] ]
+.SH DESCRIPTION
+.I Theme
+and
+.I Blink
+are run in an
+.MR acme (1)
+window and change its colors by writing its
+.B styles
+file (see
+.MR acme (4) ).
+.PP
+.I Theme
+loads the theme
+.I name
+into the window.
+.I Name
+is looked for in
+.B $HOME/lib/themes
+and then
+.BR \*9/lib/themes ;
+if it contains a slash, it is used as a file name.
+With no argument,
+.I Theme
+removes the window's theme, so that it uses
+.IR acme 's
+again.
+.PP
+.I Blink
+flashes the window, drawing it in reversed colors
+.I n
+times (default 2) for
+.I on
+milliseconds and normally for
+.I off
+milliseconds (both default 100).
+Given
+.IR names ,
+it flashes only the text in runs with those names;
+names of parts of the window other than text, such as
+.B tagsel1
+or
+.BR bodysel2 ,
+are rejected.
+With
+.BR -t ,
+it alternates instead between the window's colors and
+.IR theme ,
+found as
+.I Theme
+finds
+.IR name .
+.SH EXAMPLES
+Make a window a yellow note:
+.IP
+.EX
+Theme yellow
+.EE
+.SH SOURCE
+.B \*9/bin/Theme
+.br
+.B \*9/bin/Blink
+.SH SEE ALSO
+.MR acme (1) ,
+.MR acme (4) ,
+.MR theme (7)

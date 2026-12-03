@@ -1,0 +1,194 @@
+#!/usr/local/plan9/bin/rc
+# Blink [-t theme | name ...] [n [on [off]]]
+# Blink acme window $winid, or the text its spans name name, n times, on
+# and off for those milliseconds: write the window's styles file with each
+# name's colors, as acme shows them, reversed after its own lines, where a
+# later line wins; then write back the file as it was.  The whole window
+# is its tag, its body and every name its spans use.  With -t, write
+# theme instead, found as Theme finds it.
+
+rfork e
+fn usage {
+	echo 'usage: Blink [-t theme | name ...] [n [on [off]]], in an acme window' >[1=2]
+	exit usage
+}
+if(! ~ $winid [0-9]*)
+	usage
+theme=()
+if(~ $1 -t){
+	if(~ $#* 1)
+		usage
+	theme=$2
+	shift 2
+}
+names=()
+nums=()
+for(a in $*)
+	switch($a){
+	case tagsel1 tagsel2 tagsel3 bodysel1 bodysel2 bodysel3 tagbord bodybord dirty button trough thumb
+		usage
+	case [a-zA-Z]*
+		names=($names $a)
+	case *[~0-9]*
+		usage
+	case *
+		nums=($nums $a)
+	}
+if(! ~ $#nums [0-3] || {! ~ $#theme 0 && ! ~ $#names 0})
+	usage
+n=2
+on=100
+off=100
+if(~ $#nums 1 2 3)
+	n=$nums(1)
+if(~ $#nums 2 3)
+	on=$nums(2)
+if(~ $#nums 3)
+	off=$nums(3)
+n=`{echo $n | awk '{print $1+0}'}
+on=`{echo $on | awk '{print $1/1000}'}
+off=`{echo $off | awk '{print $1/1000}'}
+
+w=acme/$winid/styles
+t=/tmp/Blink.$pid
+state=off
+fn put {
+	9p write $w <$1
+}
+fn sigexit {
+	if(~ $state on)
+		put $t.was
+	rm -f $t.was $t.rev $t.on
+}
+fn sigint sighup sigterm {
+	exit interrupted
+}
+
+# the window's styles with names reversed after them
+fn reverse {
+	if(~ $#names 0)
+		names=(tag body `{9p read acme/$winid/spans | awk '!seen[$3]++ {print $3}'})
+	{9p read acme/styles; echo '%%'; cat $t.was} | awk -v 'names='^$"names '
+function hexval(s,	i, v) {
+	v = 0
+	for(i = 1; i <= length(s); i++)
+		v = v*16 + index("0123456789abcdef", substr(s, i, 1)) - 1
+	return v
+}
+function rgba(s) {
+	s = tolower(s)
+	sub(/^#/, "", s)
+	return length(s) == 6 ? s "ff" : s
+}
+# c laid over the opaque b, as acme does
+function over(c, b,	a, r, i) {
+	if(c == "")
+		return b
+	a = hexval(substr(c, 7, 2))
+	if(a == 255 || b == "")
+		return substr(c, 1, 6) "ff"
+	r = ""
+	for(i = 1; i <= 5; i += 2)
+		r = r sprintf("%02x", int((hexval(substr(c, i, 2))*a + hexval(substr(b, i, 2))*(255-a) + 127)/255))
+	return r "ff"
+}
+BEGIN {
+	back["tag"] = back["tagsel1"] = back["body"] = back["bodysel1"] = 1
+}
+$0 == "%%" {
+	win = 1
+	next
+}
+NF == 0 || $1 ~ /^#/ {
+	next
+}
+{
+	n = $1
+	sub(/^:/, "", n)
+	f = b = ""
+	for(i = 2; i <= NF; i++){
+		if($i !~ /^((fg|bg)=)?#?[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]([0-9a-fA-F][0-9a-fA-F])?$/)
+			continue
+		if($i ~ /^fg=/)
+			f = rgba(substr($i, 4))
+		else if($i ~ /^bg=/)
+			b = rgba(substr($i, 4))
+		else if(n in back)
+			b = rgba($i)
+		else
+			f = rgba($i)
+	}
+	if(f == "" && b == "")
+		next
+	if(win){
+		w[n] = 1; wfg[n] = f; wbg[n] = b
+	}else{
+		t[n] = 1; tfg[n] = f; tbg[n] = b
+	}
+}
+# tag and body: the window over the theme, color by color
+function frame(n) {
+	rfg = tfg[n]
+	rbg = tbg[n]
+	if(w[n]){
+		if(wfg[n] != "")
+			rfg = wfg[n]
+		if(wbg[n] != "")
+			rbg = over(wbg[n], rbg)
+	}
+}
+# anything else: the whole entry of the window, else of the theme, over the body
+function shown(n,	f, b) {
+	frame(n == "tag" ? "tag" : "body")
+	fg = rfg
+	bg = rbg
+	if(n != "tag" && n != "body"){
+		if(w[n]){
+			f = wfg[n]; b = wbg[n]
+		}else if(t[n]){
+			f = tfg[n]; b = tbg[n]
+		}
+		if(f != "")
+			fg = f
+		bg = over(b, bg)
+	}
+	fg = over(fg, bg)
+}
+END {
+	k = split(names, nm, " ")
+	for(i = 1; i <= k; i++){
+		shown(nm[i])
+		print nm[i] "\tfg=" substr(bg, 1, 6) " bg=" substr(fg, 1, 6)
+	}
+}' >$t.rev && cat $t.was $t.rev
+}
+
+9p read $w >$t.was || exit nowindow
+if(~ $#theme 0)
+	reverse >$t.on || exit awk
+if(~ $#theme 1){
+	f=($home/lib/themes/$theme $PLAN9/lib/themes/$theme)
+	if(~ $theme */*)
+		f=$theme
+	th=()
+	for(f in $f)
+		if(~ $#th 0 && test -f $f)
+			th=$f
+	if(~ $#th 0){
+		echo 'Blink: no theme '$theme >[1=2]
+		exit notheme
+	}
+	cp $th $t.on
+}
+
+i=()
+while(! ~ $#i $n){
+	i=($i x)
+	state=on
+	put $t.on
+	sleep $on
+	put $t.was
+	state=off
+	sleep $off
+}
+exit

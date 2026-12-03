@@ -1,0 +1,27 @@
+#!/usr/local/plan9/bin/rc
+# Theme [name]
+# Give acme window $winid the styles of theme name, a theme(7) file in
+# $home/lib/themes or $PLAN9/lib/themes, or named by a path, by writing it
+# to the window's styles file.  With no name, the window takes acme's
+# theme again.
+
+rfork e
+if(! ~ $winid [0-9]* || ! ~ $#* 0 1){
+	echo 'usage: Theme [name], in an acme window' >[1=2]
+	exit usage
+}
+w=acme/$winid/styles
+if(~ $#* 0){
+	9p write $w </dev/null
+	exit
+}
+f=($home/lib/themes/$1 $PLAN9/lib/themes/$1)
+if(~ $1 */*)
+	f=$1
+for(f in $f)
+	if(test -f $f){
+		9p write $w <$f
+		exit
+	}
+echo 'Theme: no theme '$1 >[1=2]
+exit notheme
