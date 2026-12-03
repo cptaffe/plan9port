@@ -41,23 +41,55 @@ frsetstyle(Frame *f, int npal, Image **pal, int nspan, Frspan *span)
 	return 1;
 }
 
-/* text inserted inside a span joins it; at a boundary, the span after it */
+/*
+ * Text inserted inside a span splits it, and text inserted at a span's
+ * start goes before it: either way it takes entry 0, as acme's spans do.
+ */
 void
 frstyleinsert(Frame *f, ulong p0, ulong n)
 {
-	Frspan *s, *e;
-	ulong p;
+	Frspan *s, *ns;
+	ulong p, o;
+	int i, add;
 
 	if(f->nspan == 0 || n == 0)
 		return;
 	p = 0;
-	e = &f->span[f->nspan-1];
-	for(s = f->span; s < e; s++){
-		p += s->nrune;
-		if(p0 < p)
-			break;
+	for(i = 0; i < f->nspan-1 && p0 >= p+f->span[i].nrune; i++)
+		p += f->span[i].nrune;
+	s = &f->span[i];
+	o = p0 - p;
+	if(o > s->nrune)
+		o = s->nrune;
+	if(s->pal == 0){
+		s->nrune += n;
+		return;
 	}
-	s->nrune += n;
+	add = o > 0 && o < s->nrune ? 2 : 1;
+	ns = realloc(f->span, (f->nspan+add)*sizeof f->span[0]);
+	if(ns == nil){
+		f->span[i].nrune += n;
+		return;
+	}
+	f->span = ns;
+	s = &ns[i];
+	if(o == 0){
+		memmove(s+1, s, (f->nspan-i)*sizeof s[0]);
+		s->pal = 0;
+		s->nrune = n;
+	}else if(o == s->nrune){
+		memmove(s+2, s+1, (f->nspan-i-1)*sizeof s[0]);
+		s[1].pal = 0;
+		s[1].nrune = n;
+	}else{
+		memmove(s+3, s+1, (f->nspan-i-1)*sizeof s[0]);
+		s[2].pal = s->pal;
+		s[2].nrune = s->nrune - o;
+		s->nrune = o;
+		s[1].pal = 0;
+		s[1].nrune = n;
+	}
+	f->nspan += add;
 }
 
 void
