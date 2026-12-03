@@ -737,6 +737,7 @@ winstylesflush(Window *w, char *buf, int nbuf)
 {
 	parsestyles(buf, nbuf, &w->styles, &w->nstyles);
 	winrecolor(w);
+	xfidlog(w, "styles");
 }
 
 void
@@ -829,8 +830,10 @@ themeflush(char *buf, int nbuf)
 			r.min.y = c->tag.all.max.y + Border;
 			draw(screen, r, textcols[BACK], nil, ZP);
 		}
-		for(j = 0; j < c->nw; j++)
+		for(j = 0; j < c->nw; j++){
 			winrecolor(c->w[j]);
+			xfidlog(c->w[j], "styles");
+		}
 	}
 	flushimage(display, 1);
 	qunlock(&row.lk);

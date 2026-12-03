@@ -163,6 +163,9 @@ xfidlogflush(Xfid *x)
  *
  * op == "del" for deleted window
  *	- called from winclose
+ *
+ * op == "styles" for a window whose colors changed
+ *	- called from winstylesflush and themeflush
  */
 void
 xfidlog(Window *w, char *op)
